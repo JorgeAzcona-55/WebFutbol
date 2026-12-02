@@ -1,8 +1,6 @@
 -- Infantil league calendar (Santo Domingo Juventud C.P. "A"):
 -- dates for the 14 rounds, results for rounds 1-8 (our goals first) and home/away.
--- Safe to run more than once. Requires the columns added by update_alevin_calendar.sql.
-alter table teams add column if not exists club_name text;
-alter table matches add column if not exists is_home boolean;
+-- Safe to run more than once. Run schema.sql first.
 
 do $$
 declare t uuid;

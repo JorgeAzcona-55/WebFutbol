@@ -135,8 +135,7 @@ def team_sql(cfg, wb):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
-    lines = ["alter table teams add column if not exists club_name text;",
-             "alter table matches add column if not exists is_home boolean;", ""]
+    lines = []
     for cfg in CONFIGS:
         lines += ["do $$", "declare s uuid; t uuid;", "begin",
                   f"  insert into seasons (name, created_at) values ({q(cfg['season'])}, {q(cfg['created'])}) on conflict (name) do nothing;",

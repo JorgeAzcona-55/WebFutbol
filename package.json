@@ -3,10 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node tools/check-files.mjs",
     "dev": "next dev",
+    "prebuild": "node tools/check-files.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "check": "node tools/check-files.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

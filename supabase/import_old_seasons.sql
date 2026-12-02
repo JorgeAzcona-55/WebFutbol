@@ -1,6 +1,3 @@
-alter table teams add column if not exists club_name text;
-alter table matches add column if not exists is_home boolean;
-
 do $$
 declare s uuid; t uuid;
 begin

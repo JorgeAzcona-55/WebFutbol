@@ -1,8 +1,6 @@
 -- Adds home/away support and loads the Alevin league calendar:
 -- dates for the 14 rounds, results for rounds 1-8 (Santo Domingo Juventud C.P. "A" perspective)
 -- and whether the team plays at home. Safe to run more than once.
-alter table teams add column if not exists club_name text;
-alter table matches add column if not exists is_home boolean;
 
 do $$
 declare t uuid;

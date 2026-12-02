@@ -3,23 +3,18 @@
 import { revalidatePath } from "next/cache";
 import { db, must } from "@/lib/db";
 import { str } from "@/lib/form";
-import { DIVISIONS } from "@/lib/standings";
+import { addClubsToGroup, ensureDivisions, loadStandings, parseStandings } from "@/lib/standings-load";
 
 const CREST_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const CREST_MAX_BYTES = 900_000;
 
 export async function seedDivisions(fd: FormData) {
-  const team_id = str(fd, "team_id");
-  const created = must<{ id: string; name: string }[]>(
-    await db.from("divisions").upsert(
-      DIVISIONS.map((d, i) => ({ team_id, name: d.name, sort: i + 1, zones: d.zones, wildcards: d.wildcards })),
-      { onConflict: "team_id,name", ignoreDuplicates: true },
-    ).select("id,name"),
-  );
-  const groups = created.flatMap((d) =>
-    Array.from({ length: DIVISIONS.find((x) => x.name === d.name)!.groups }, (_, i) => ({ division_id: d.id, name: `Grupo ${i + 1}` })),
-  );
-  if (groups.length) must(await db.from("division_groups").insert(groups));
+  await ensureDivisions(db, str(fd, "team_id"));
+  revalidatePath(str(fd, "path"));
+}
+
+export async function importStandings(fd: FormData) {
+  await loadStandings(db, str(fd, "team_id"), parseStandings(String(fd.get("text") ?? "")));
   revalidatePath(str(fd, "path"));
 }
 
@@ -32,21 +27,7 @@ export async function addGroup(fd: FormData) {
 
 // One club per line, in classification order; clubs already in the group are skipped.
 export async function addClubs(fd: FormData) {
-  const group_id = str(fd, "group_id");
-  const names = [...new Set(String(fd.get("names") ?? "").split("\n").map((n) => n.trim()).filter(Boolean))];
-  if (names.length === 0) return;
-  const clubs = must<{ id: string; name: string }[]>(
-    await db.from("clubs").upsert(names.map((name) => ({ name })), { onConflict: "name" }).select("id,name"),
-  );
-  const idByName = new Map(clubs.map((c): [string, string] => [c.name, c.id]));
-  const last = must<{ rank: number }[]>(
-    await db.from("standings").select("rank").eq("group_id", group_id).order("rank", { ascending: false }).limit(1),
-  );
-  const start = (last[0]?.rank ?? 0) + 1;
-  must(await db.from("standings").upsert(
-    names.map((name, i) => ({ group_id, club_id: idByName.get(name)!, rank: start + i })),
-    { onConflict: "group_id,club_id", ignoreDuplicates: true },
-  ));
+  await addClubsToGroup(db, str(fd, "group_id"), String(fd.get("names") ?? "").split("\n").map((n) => n.trim()).filter(Boolean));
   revalidatePath(str(fd, "path"));
 }
 
