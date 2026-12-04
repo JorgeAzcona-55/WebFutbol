@@ -1,8 +1,8 @@
 import type { OutcomeKind, Zone } from "./standings";
 
 export type Outcome = { kind: OutcomeKind; note?: string };
-export type EntryInfo = { id: string; clubId: string; position: number; wildcard: boolean };
-export type DivisionInfo = { name: string; level: number; zones: Zone[]; groups: { entries: EntryInfo[] }[] };
+export type EntryInfo = { id: string; clubId: string; position: number; played: number | null; points: number | null };
+export type DivisionInfo = { name: string; level: number; zones: Zone[]; wildcards: number; groups: { entries: EntryInfo[] }[] };
 
 const LOWEST_LEVEL = 5;
 const inZone = (zones: Zone[], kind: Zone["kind"], position: number) =>
@@ -10,11 +10,17 @@ const inZone = (zones: Zone[], kind: Zone["kind"], position: number) =>
 const spots = (zones: Zone[], kind: Zone["kind"]) =>
   zones.filter((z) => z.kind === kind).reduce((n, z) => n + z.to - z.from + 1, 0);
 
+/** Points per game played, or null while played or points are missing. */
+export const pointsPerGame = (e: { played: number | null; points: number | null }) =>
+  e.played && e.points !== null ? e.points / e.played : null;
+export const formatAverage = (n: number) => n.toFixed(2).replace(".", ",");
+
 /**
  * Projects promotions and relegations from the current order of every group.
  * - A club cannot promote a team into a category where it already keeps another team: the spot goes to the next team that can.
  * - When a team relegates into a category where its club already has a team, that team relegates as well,
  *   even if it finishes in a promotion place, and the rule repeats down the categories.
+ * - Where `wildcards` is set, the best teams (points per game) of the position after the next-phase places also go through.
  * Levels are processed from the top so each one knows which clubs end up in the level above.
  */
 export function computeOutcomes(divisions: DivisionInfo[]): Map<string, Outcome> {
@@ -67,6 +73,12 @@ export function computeOutcomes(divisions: DivisionInfo[]): Map<string, Outcome>
       }
     }
 
+    // for teams that go through to a next phase: could they also promote?
+    const promotionNote = (clubId: string) =>
+      incoming.has(clubId) ? `no puede ascender: su club desciende a ${here}`
+      : above.has(clubId) ? `no puede ascender: ya tiene equipo en ${upper}`
+      : `podría ascender a ${upper}`;
+
     const relegated = new Set<string>();
     const staying = new Set<string>(incoming);
     for (const d of divs) {
@@ -81,11 +93,28 @@ export function computeOutcomes(divisions: DivisionInfo[]): Map<string, Outcome>
             relegated.add(e.clubId);
           } else {
             if (!promoted.has(e.id)) staying.add(e.clubId);
-            if (!out.has(e.id) && (inZone(d.zones, "next_phase", e.position) || e.wildcard)) out.set(e.id, { kind: "next_phase" });
+            if (!out.has(e.id) && inZone(d.zones, "next_phase", e.position)) out.set(e.id, { kind: "next_phase", note: promotionNote(e.clubId) });
           }
         }
       }
     }
+
+    // best teams of the position after the next-phase places, by points per game played
+    for (const d of divs) {
+      if (d.wildcards <= 0) continue;
+      const position = Math.max(0, ...d.zones.filter((z) => z.kind === "next_phase").map((z) => z.to)) + 1;
+      const candidates = d.groups.flatMap((g) => g.entries.filter((e) => e.position === position));
+      const ranked = candidates.flatMap((e) => { const avg = pointsPerGame(e); return avg === null ? [] : [{ e, avg }]; })
+        .sort((a, b) => b.avg - a.avg || (b.e.points ?? 0) - (a.e.points ?? 0));
+      for (const e of candidates) if (pointsPerGame(e) === null) out.set(e.id, { kind: "none", note: "faltan partidos jugados y puntos" });
+      ranked.forEach(({ e, avg }, i) => {
+        const average = `${formatAverage(avg)} pts/partido`;
+        out.set(e.id, i < d.wildcards
+          ? { kind: "next_phase", note: `mejor ${position}º, ${average}; ${promotionNote(e.clubId)}` }
+          : { kind: "none", note: `media ${average}` });
+      });
+    }
+
     above = staying;
     incoming = relegated;
   }

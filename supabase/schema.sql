@@ -113,44 +113,72 @@ create table if not exists standings (
   rank int not null,
   played int check (played >= 0),
   points int check (points >= 0),
-  wildcard boolean not null default false,
   unique (group_id, club_id),
   -- checked at the end of each statement, so a whole group can be renumbered in one update
   unique (group_id, rank) deferrable initially immediate
 );
 
+alter table standings drop column if exists wildcard;
 alter table divisions add column if not exists level int;
 alter table clubs add column if not exists key text;
 update divisions set level = case name
   when 'División de Honor' then 1 when 'Autonómica' then 2 when 'Preferente' then 3 when 'Primera' then 4 else 5 end
   where level is null;
 
--- Merge clubs that only differ in capitals, accents or spaces (e.g. "San Agustin" / "San agustin"): their standings
--- move to one club (the one with a crest, else the best written) and the repeated clubs are deleted.
-do $$
+-- Moves everything of club p_old to club p_keep and deletes p_old.
+create or replace function merge_club_into(p_old uuid, p_keep uuid) returns void
+language plpgsql as $$
 begin
-  update clubs set key = lower(trim(regexp_replace(translate(name, 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunAEIOUUN'), '\s+', ' ', 'g')))
-    where key is null;
-
-  create temp table _club_merge on commit drop as
-  select c.id as old_id, k.keep_id
-  from clubs c
-  join (
-    select key, (array_agg(id order by (crest_url is null), length(regexp_replace(name, '[^[:upper:]]', '', 'g')) desc,
-                           (name !~ '[áéíóúüñÁÉÍÓÚÜÑ]'), id))[1] as keep_id
-    from clubs group by key having count(*) > 1
-  ) k on k.key = c.key
-  where c.id <> k.keep_id;
-
-  -- a club written twice in the same group keeps only its best-placed row
+  -- a club listed twice in the same group keeps only its best-placed row
   delete from standings s using (
-    select s2.id, row_number() over (partition by s2.group_id, coalesce(m.keep_id, s2.club_id) order by s2.rank) as rn
-    from standings s2 left join _club_merge m on m.old_id = s2.club_id
+    select id, row_number() over (partition by group_id order by rank) as rn
+    from standings where club_id in (p_old, p_keep)
   ) d
   where s.id = d.id and d.rn > 1;
+  update standings set club_id = p_keep where club_id = p_old;
+  update clubs set crest_url = coalesce(crest_url, (select crest_url from clubs where id = p_old)) where id = p_keep;
+  delete from clubs where id = p_old;
+end $$;
 
-  update standings s set club_id = m.keep_id from _club_merge m where s.club_id = m.old_id;
-  delete from clubs c using _club_merge m where c.id = m.old_id;
+-- By name, for duplicates found by hand: select merge_clubs('La puebla Alfinden', 'La Puebla de Alfinden');
+create or replace function merge_clubs(p_old text, p_keep text) returns text
+language plpgsql as $$
+declare old_id uuid; keep_id uuid;
+begin
+  select id into keep_id from clubs where name = p_keep;
+  if keep_id is null then return 'ERROR: no existe "' || p_keep || '"'; end if;
+  select id into old_id from clubs where name = p_old;
+  if old_id is null then return 'sin cambios: no existe "' || p_old || '" (ya fusionado o mal escrito)'; end if;
+  if old_id = keep_id then return 'sin cambios: es el mismo club'; end if;
+  perform merge_club_into(old_id, keep_id);
+  return 'fusionado "' || p_old || '" en "' || p_keep || '"';
+end $$;
+
+revoke all on function merge_club_into(uuid, uuid), merge_clubs(text, text) from public, anon, authenticated;
+
+-- key = name in lower case, without accents and without "de" / "del": the same club is recognised however it is written.
+-- It is recalculated on every run, so the unique index is dropped while the repeated clubs are merged.
+drop index if exists clubs_key_idx;
+update clubs set key = lower(trim(regexp_replace(regexp_replace(
+  translate(name, 'áàéèíìóòúùüñçÁÀÉÈÍÌÓÒÚÙÜÑÇ', 'aaeeiioouuuncAAEEIIOOUUUNC'),
+  '\m(de|del)\M', ' ', 'gi'), '\s+', ' ', 'g')));
+
+-- Repeated clubs (same key): keep the one with a crest, else the best written, and merge the others into it.
+do $$
+declare m record;
+begin
+  for m in
+    select c.id as old_id, k.keep_id
+    from clubs c
+    join (
+      select key, (array_agg(id order by (crest_url is null), length(regexp_replace(name, '[^[:upper:]]', '', 'g')) desc,
+                             (name !~ '[áéíóúüñÁÉÍÓÚÜÑ]'), length(name), id))[1] as keep_id
+      from clubs group by key having count(*) > 1
+    ) k on k.key = c.key
+    where c.id <> k.keep_id
+  loop
+    perform merge_club_into(m.old_id, m.keep_id);
+  end loop;
 end $$;
 
 alter table divisions alter column level set not null;

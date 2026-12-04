@@ -25,9 +25,10 @@ export const KIND_STYLE: Record<OutcomeKind, { row: string; badge: string }> = {
 
 export const zoneRange = (z: Zone) => (z.from === z.to ? `${z.from}º` : `${z.from}º-${z.to}º`);
 
-// Same club = same key, whatever the capitals, accents or extra spaces.
+// Same club = same key, whatever the capitals, accents, extra spaces or the words "de" / "del"
+// (it must match the key calculated in supabase/schema.sql).
 export const clubKey = (name: string) =>
-  name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\b(de|del)\b/g, " ").replace(/\s+/g, " ").trim();
 
 const RELEGATION: Zone = { from: 14, to: 16, kind: "relegation" };
 

@@ -10,24 +10,59 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { Outcome } from "@/lib/promotions";
 import { KIND_LABEL, KIND_STYLE } from "@/lib/standings";
-import { removeStanding, reorderGroup, toggleWildcard, updateStat, uploadCrest } from "./standings-actions";
+import { removeStanding, reorderGroup, updateStat, uploadCrest } from "./standings-actions";
 
 export type Entry = {
   id: string; clubId: string; name: string; crestUrl: string | null;
-  played: number | null; points: number | null; wildcard: boolean; outcome: Outcome;
+  played: number | null; points: number | null; outcome: Outcome;
 };
 
-type RowProps = { entry: Entry; position: number; wildcardPos: number | null; path: string };
-
 const statInput = "w-14 rounded border border-slate-300 bg-white px-1.5 py-1 text-center text-sm";
+const ROW = "flex items-center gap-2 border-b border-l-8 border-b-slate-200 px-2 py-1.5";
 
 const initials = (name: string) =>
   name.replace(/[^\p{L}\s]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
-function Row({ entry, position, wildcardPos, path }: RowProps) {
+function Badge({ entry, position }: { entry: Entry; position: number }) {
+  return (
+    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${KIND_STYLE[entry.outcome.kind].badge}`}>
+      {position}
+    </span>
+  );
+}
+
+function CrestImage({ entry }: { entry: Entry }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return entry.crestUrl ? <img src={entry.crestUrl} alt="" className="h-full w-full object-contain" /> : <>{initials(entry.name)}</>;
+}
+
+function Name({ entry }: { entry: Entry }) {
+  const { kind, note } = entry.outcome;
+  const status = [KIND_LABEL[kind], note && `(${note})`].filter(Boolean).join(" ");
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-sm font-semibold">{entry.name}</span>
+      {status && <span className="block text-xs text-slate-900">{status}</span>}
+    </span>
+  );
+}
+
+const crestBox = "flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white text-xs font-semibold text-slate-600 ring-1 ring-slate-300";
+
+function StaticRow({ entry, position }: { entry: Entry; position: number }) {
+  return (
+    <li className={`${ROW} ${KIND_STYLE[entry.outcome.kind].row}`}>
+      <Badge entry={entry} position={position} />
+      <span className={crestBox}><CrestImage entry={entry} /></span>
+      <Name entry={entry} />
+      <span className="shrink-0 text-sm tabular-nums">{entry.played ?? "-"} PJ · {entry.points ?? "-"} pts</span>
+    </li>
+  );
+}
+
+function EditableRow({ entry, position, path }: { entry: Entry; position: number; path: string }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: entry.id });
   const [pending, startTransition] = useTransition();
-  const { kind, note } = entry.outcome;
   const saveStat = (field: "played" | "points", current: number | null, value: string) => {
     if (String(current ?? "") === value) return;
     startTransition(() => updateStat(entry.id, field, value === "" ? null : Number(value), path));
@@ -46,7 +81,7 @@ function Row({ entry, position, wildcardPos, path }: RowProps) {
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.6 : pending ? 0.7 : 1 }}
-      className={`flex items-center gap-2 border-b border-l-8 border-b-slate-200 px-2 py-1.5 ${KIND_STYLE[kind].row}`}
+      className={`${ROW} ${KIND_STYLE[entry.outcome.kind].row}`}
     >
       <button
         ref={setActivatorNodeRef} {...attributes} {...listeners} type="button" aria-label={`Mover ${entry.name}`}
@@ -57,29 +92,12 @@ function Row({ entry, position, wildcardPos, path }: RowProps) {
           <circle cx="10" cy="9" r="1.6" /><circle cx="4" cy="15" r="1.6" /><circle cx="10" cy="15" r="1.6" />
         </svg>
       </button>
-      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${KIND_STYLE[kind].badge}`}>{position}</span>
-      <label
-        title="Cambiar escudo"
-        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-white text-xs font-semibold text-slate-600 ring-1 ring-slate-300"
-      >
-        {entry.crestUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={entry.crestUrl} alt="" className="h-full w-full object-contain" />
-        ) : initials(entry.name)}
+      <Badge entry={entry} position={position} />
+      <label title="Cambiar escudo" className={`${crestBox} cursor-pointer`}>
+        <CrestImage entry={entry} />
         <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => uploadFile(e.target.files?.[0])} />
       </label>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold">{entry.name}</span>
-        {(note || kind !== "none") && <span className="block truncate text-xs text-slate-900">{KIND_LABEL[kind]}{note ? `: ${note}` : ""}</span>}
-      </span>
-      {(wildcardPos === position || entry.wildcard) && (
-        <button
-          type="button" aria-pressed={entry.wildcard} onClick={() => startTransition(() => toggleWildcard(entry.id, path))}
-          className={`rounded px-2 py-1 text-xs font-medium ${entry.wildcard ? "bg-sky-700 text-white" : "bg-white text-sky-800 ring-1 ring-sky-400"}`}
-        >
-          Mejor 4º
-        </button>
-      )}
+      <Name entry={entry} />
       <input type="number" min={0} placeholder="PJ" aria-label="Partidos jugados" defaultValue={entry.played ?? ""} className={statInput} onBlur={(e) => saveStat("played", entry.played, e.target.value)} />
       <input type="number" min={0} placeholder="Pts" aria-label="Puntos" defaultValue={entry.points ?? ""} className={statInput} onBlur={(e) => saveStat("points", entry.points, e.target.value)} />
       <button type="button" onClick={() => startTransition(() => removeStanding(entry.id, path))} className="text-sm text-red-800 hover:underline">Quitar</button>
@@ -87,8 +105,8 @@ function Row({ entry, position, wildcardPos, path }: RowProps) {
   );
 }
 
-export default function SortableGroup({ groupId, entries, wildcardPos, path }: {
-  groupId: string; entries: Entry[]; wildcardPos: number | null; path: string;
+export default function SortableGroup({ groupId, entries, path, canEdit }: {
+  groupId: string; entries: Entry[]; path: string; canEdit: boolean;
 }) {
   const [order, setOrder] = useState(entries.map((e) => e.id));
   const [pending, startTransition] = useTransition();
@@ -107,13 +125,12 @@ export default function SortableGroup({ groupId, entries, wildcardPos, path }: {
   }
 
   if (ids.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">Sin equipos todavía.</p>;
+  if (!canEdit) return <ul>{entries.map((e, i) => <StaticRow key={e.id} entry={e} position={i + 1} />)}</ul>;
   return (
     <DndContext id={groupId} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         <ul className={pending ? "opacity-60" : ""}>
-          {ids.map((id, i) => (
-            <Row key={id} entry={byId.get(id)!} position={i + 1} wildcardPos={wildcardPos} path={path} />
-          ))}
+          {ids.map((id, i) => <EditableRow key={id} entry={byId.get(id)!} position={i + 1} path={path} />)}
         </ul>
       </SortableContext>
     </DndContext>

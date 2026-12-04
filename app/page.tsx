@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isAdmin } from "@/lib/auth";
 import { db, must } from "@/lib/db";
 import { button, card, input } from "@/lib/ui";
 import { createSeason } from "./actions";
@@ -6,6 +7,7 @@ import { createSeason } from "./actions";
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
+  const admin = await isAdmin();
   const seasons = must<{ id: string; name: string }[]>(
     await db.from("seasons").select("id,name").order("created_at", { ascending: false }),
   );
@@ -20,13 +22,15 @@ export default async function Home() {
           </Link>
         ))}
       </div>
-      <form action={createSeason} className={`${card} flex flex-wrap items-end gap-2`}>
-        <label className="text-sm text-slate-600">
-          Nueva temporada
-          <input name="name" required placeholder="Temporada 27-28" className={`${input} mt-1 block`} />
-        </label>
-        <button className={button}>Crear temporada</button>
-      </form>
+      {admin && (
+        <form action={createSeason} className={`${card} flex flex-wrap items-end gap-2`}>
+          <label className="text-sm text-slate-600">
+            Nueva temporada
+            <input name="name" required placeholder="Temporada 27-28" className={`${input} mt-1 block`} />
+          </label>
+          <button className={button}>Crear temporada</button>
+        </form>
+      )}
     </main>
   );
 }

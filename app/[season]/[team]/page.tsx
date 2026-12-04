@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { isAdmin } from "@/lib/auth";
 import { db, must } from "@/lib/db";
 import { button, card, input, linkDanger, td, th } from "@/lib/ui";
 import * as act from "./actions";
@@ -54,6 +55,7 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
   const { tab: rawTab, div } = await searchParams;
   const tab = TABS.find(([key]) => key === rawTab)?.[0] ?? "equipo";
   const path = `/${season}/${teamId}`;
+  const admin = await isAdmin();
   const team = await db.from("teams").select("name, club_name, seasons(name)").eq("id", teamId).eq("season_id", season).maybeSingle().overrideTypes<{ name: string; club_name: string | null; seasons: { name: string } | null }, { merge: false }>();
   if (!team.data) notFound();
 
@@ -73,6 +75,7 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
   const goalRows = must<Goal[]>(goals);
   const absenceRows = must<Absence[]>(absences);
 
+  const club = team.data.club_name ?? team.data.name;
   const label = (m: Match) => `${m.phase === "league" ? "J" : "P"}${m.round} ${m.rest ? "Descansa" : (m.rivals?.name ?? "?")}`;
   const playable = matchRows.filter((m) => !m.rest);
   const goalOf = new Map(goalRows.map((g): [string, number] => [`${g.match_id}:${g.player_id}`, g.goals]));
@@ -82,16 +85,17 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
   const playerName = new Map(playerRows.map((p): [string, string] => [p.id, `${p.shirt_number} ${p.name}`]));
   const matchLabel = new Map(matchRows.map((m): [string, string] => [m.id, label(m)]));
   const sum = (key: keyof Totals) => totalRows.reduce((acc, t) => acc + (t[key] as number), 0);
-
-  const h = <Hidden teamId={teamId} path={path} />;
-  const club = team.data.club_name ?? team.data.name;
+  // the goals form opens on the last match that already has goals
+  const lastWithGoals = [...playable].reverse().find((m) => scored.has(m.id))?.id;
   const matchOrder = new Map(matchRows.map((m, i): [string, number] => [m.id, i]));
   const absencesByRound = [...absenceRows].sort(
     (a, b) => matchOrder.get(a.match_id)! - matchOrder.get(b.match_id)! ||
       playerName.get(a.player_id)!.localeCompare(playerName.get(b.player_id)!, "es", { numeric: true }),
   );
-  const matchSelect = (
-    <select name="match_id" required className={input}>
+
+  const h = <Hidden teamId={teamId} path={path} />;
+  const matchSelect = (defaultId?: string) => (
+    <select name="match_id" required defaultValue={defaultId} className={input}>
       {playable.map((m) => <option key={m.id} value={m.id}>{label(m)}</option>)}
     </select>
   );
@@ -118,22 +122,26 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
       {tab === "equipo" && (
         <section className={card}>
           <h2 className="mb-3 text-lg font-semibold">Plantilla ({playerRows.length})</h2>
-          <form action={act.addPlayer} className="mb-4 flex flex-wrap gap-2">
-            {h}
-            <input name="shirt_number" type="number" required placeholder="Dorsal" className={`${input} w-24`} />
-            <input name="name" required placeholder="Nombre" className={`${input} min-w-48 flex-1`} />
-            <button className={button}>Añadir jugador</button>
-          </form>
+          {admin && (
+            <form action={act.addPlayer} className="mb-4 flex flex-wrap gap-2">
+              {h}
+              <input name="shirt_number" type="number" required placeholder="Dorsal" className={`${input} w-24`} />
+              <input name="name" required placeholder="Nombre" className={`${input} min-w-48 flex-1`} />
+              <button className={button}>Añadir jugador</button>
+            </form>
+          )}
           <div className="overflow-x-auto rounded-lg border border-slate-200">
-            <table className="w-full"><thead><tr><th className={th}>Dorsal</th><th className={th}>Jugador</th><th className={th}></th></tr></thead>
+            <table className="w-full"><thead><tr><th className={th}>Dorsal</th><th className={th}>Jugador</th>{admin && <th className={th}></th>}</tr></thead>
               <tbody>
                 {playerRows.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50">
                     <td className={`${td} w-24 font-medium`}>{p.shirt_number}</td>
                     <td className={td}>{p.name}</td>
-                    <td className={`${td} w-24 text-right`}>
-                      <form action={act.removePlayer}>{h}<input type="hidden" name="id" value={p.id} /><button className={linkDanger}>Borrar</button></form>
-                    </td>
+                    {admin && (
+                      <td className={`${td} w-24 text-right`}>
+                        <form action={act.removePlayer}>{h}<input type="hidden" name="id" value={p.id} /><button className={linkDanger}>Borrar</button></form>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -144,15 +152,17 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
 
       {tab === "goles" && (
         <div className="space-y-6">
-          <section className={card}>
-            <h2 className="mb-3 text-lg font-semibold">Anotar goles</h2>
-            <form action={act.setGoals} className="flex flex-wrap gap-2">
-              {h}{matchSelect}{playerSelect}
-              <input name="goals" type="number" min={0} required placeholder="Goles" className={`${input} w-24`} />
-              <button className={button}>Guardar goles</button>
-            </form>
-            <p className="mt-2 text-xs text-slate-500">Pon 0 para borrar los goles de un jugador en ese partido.</p>
-          </section>
+          {admin && (
+            <section className={card}>
+              <h2 className="mb-3 text-lg font-semibold">Anotar goles</h2>
+              <form action={act.setGoals} className="flex flex-wrap gap-2">
+                {h}{matchSelect(lastWithGoals)}{playerSelect}
+                <input name="goals" type="number" min={0} required placeholder="Goles" className={`${input} w-24`} />
+                <button className={button}>Guardar goles</button>
+              </form>
+              <p className="mt-2 text-xs text-slate-500">Pon 0 para borrar los goles de un jugador en ese partido.</p>
+            </section>
+          )}
           <section className={card}>
             <h2 className="mb-3 text-lg font-semibold">Goles por partido</h2>
             <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -213,20 +223,22 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
 
       {tab === "liga" && (
         <div className="space-y-6">
-          <details className={card}>
-            <summary className="cursor-pointer text-sm font-medium text-blue-800">Añadir partido</summary>
-            <form action={act.addMatch} className="mt-3 flex flex-wrap gap-2">
-              {h}
-              <select name="phase" className={input}>{PHASES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-              <input name="round" type="number" min={1} required placeholder="Jornada" className={`${input} w-28`} />
-              <input name="played_on" type="date" className={input} />
-              <select name="is_home" className={input}><option value="true">Local</option><option value="false">Visitante</option></select>
-              <select name="leg" className={input}><option value="">Sin ida/vuelta</option><option value="first">Ida</option><option value="second">Vuelta</option></select>
-              <input name="rival" placeholder="Rival" className={`${input} min-w-48 flex-1`} />
-              <label className="flex items-center gap-1 text-sm"><input type="checkbox" name="rest" /> Descansa</label>
-              <button className={button}>Añadir</button>
-            </form>
-          </details>
+          {admin && (
+            <details className={card}>
+              <summary className="cursor-pointer text-sm font-medium text-blue-800">Añadir partido</summary>
+              <form action={act.addMatch} className="mt-3 flex flex-wrap gap-2">
+                {h}
+                <select name="phase" className={input}>{PHASES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                <input name="round" type="number" min={1} required placeholder="Jornada" className={`${input} w-28`} />
+                <input name="played_on" type="date" className={input} />
+                <select name="is_home" className={input}><option value="true">Local</option><option value="false">Visitante</option></select>
+                <select name="leg" className={input}><option value="">Sin ida/vuelta</option><option value="first">Ida</option><option value="second">Vuelta</option></select>
+                <input name="rival" placeholder="Rival" className={`${input} min-w-48 flex-1`} />
+                <label className="flex items-center gap-1 text-sm"><input type="checkbox" name="rest" /> Descansa</label>
+                <button className={button}>Añadir</button>
+              </form>
+            </details>
+          )}
           {PHASES.map(([phase, title]) => {
             const rows = matchRows.filter((m) => m.phase === phase);
             const s = summary(rows);
@@ -252,8 +264,8 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
                               <td className={`${td} w-14 font-medium`}>{m.round}</td>
                               <td className={`${td} w-24 whitespace-nowrap text-slate-500`}>{fmtDate(m.played_on)}</td>
                               <td className={`${td} text-right ${!m.rest && !away ? "font-semibold" : ""}`}>{m.rest ? "Descansa" : away ? rival : club}</td>
-                              <td className={td}>
-                                {m.rest ? null : (
+                              <td className={`${td} text-center`}>
+                                {m.rest ? null : admin ? (
                                   <form action={act.setResult} className="flex items-center justify-center gap-1.5">
                                     {h}<input type="hidden" name="match_id" value={m.id} />
                                     <input name="left" type="number" min={0} defaultValue={(away ? m.goals_against : m.goals_for) ?? ""} className={`${input} w-16`} />
@@ -261,16 +273,20 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
                                     <input name="right" type="number" min={0} defaultValue={(away ? m.goals_for : m.goals_against) ?? ""} className={`${input} w-16`} />
                                     <button className={button}>Guardar</button>
                                   </form>
+                                ) : (
+                                  <span className="font-semibold">{m.goals_for === null ? "-" : `${away ? m.goals_against : m.goals_for} - ${away ? m.goals_for : m.goals_against}`}</span>
                                 )}
                               </td>
                               <td className={`${td} ${!m.rest && away ? "font-semibold" : ""}`}>{m.rest ? "" : away ? club : rival}</td>
                               <td className={`${td} w-12`}>{r && <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${BADGE[r]}`}>{r}</span>}</td>
                               <td className={`${td} text-xs text-amber-700`}>{mismatch ? `Goles de jugadores: ${scored.get(m.id) ?? 0}` : ""}</td>
                               <td className={`${td} w-40 text-right`}>
-                                <div className="flex justify-end gap-3">
-                                  {!m.rest && <form action={act.setVenue}>{h}<input type="hidden" name="id" value={m.id} /><button className="text-sm text-slate-500 hover:underline">Cambiar local</button></form>}
-                                  <form action={act.removeMatch}>{h}<input type="hidden" name="id" value={m.id} /><button className={linkDanger}>Borrar</button></form>
-                                </div>
+                                {admin && (
+                                  <div className="flex justify-end gap-3">
+                                    {!m.rest && <form action={act.setVenue}>{h}<input type="hidden" name="id" value={m.id} /><button className="text-sm text-slate-500 hover:underline">Cambiar local</button></form>}
+                                    <form action={act.removeMatch}>{h}<input type="hidden" name="id" value={m.id} /><button className={linkDanger}>Borrar</button></form>
+                                  </div>
+                                )}
                               </td>
                             </tr>
                           );
@@ -288,11 +304,13 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
       {tab === "desconvocados" && (
         <section className={card}>
           <h2 className="mb-3 text-lg font-semibold">Desconvocados ({absenceRows.length})</h2>
-          <form action={act.addUnavailable} className="mb-4 flex flex-wrap gap-2">
-            {h}{matchSelect}{playerSelect}
-            <input name="reason" placeholder="Motivo (opcional)" className={`${input} min-w-48 flex-1`} />
-            <button className={button}>Añadir desconvocado</button>
-          </form>
+          {admin && (
+            <form action={act.addUnavailable} className="mb-4 flex flex-wrap gap-2">
+              {h}{matchSelect()}{playerSelect}
+              <input name="reason" placeholder="Motivo (opcional)" className={`${input} min-w-48 flex-1`} />
+              <button className={button}>Añadir desconvocado</button>
+            </form>
+          )}
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full">
               <thead><tr>{["Jugador", "Partido", "Motivo", ""].map((t, i) => <th key={i} className={th}>{t}</th>)}</tr></thead>
@@ -303,10 +321,12 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
                     <td className={td}>{matchLabel.get(a.match_id)}</td>
                     <td className={td}>{a.reason}</td>
                     <td className={`${td} w-24 text-right`}>
-                      <form action={act.removeUnavailable}>
-                        {h}<input type="hidden" name="match_id" value={a.match_id} /><input type="hidden" name="player_id" value={a.player_id} />
-                        <button className={linkDanger}>Quitar</button>
-                      </form>
+                      {admin && (
+                        <form action={act.removeUnavailable}>
+                          {h}<input type="hidden" name="match_id" value={a.match_id} /><input type="hidden" name="player_id" value={a.player_id} />
+                          <button className={linkDanger}>Quitar</button>
+                        </form>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -316,7 +336,7 @@ export default async function TeamPage({ params, searchParams }: { params: Promi
         </section>
       )}
 
-      {tab === "clasificaciones" && <StandingsTab teamId={teamId} path={path} divId={div} />}
+      {tab === "clasificaciones" && <StandingsTab teamId={teamId} path={path} divId={div} admin={admin} />}
     </main>
   );
 }
